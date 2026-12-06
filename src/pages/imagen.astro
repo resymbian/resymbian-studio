@@ -1,0 +1,151 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { DEVICES, GENERATIONS, RESOLUTION_GROUPS } from '../data/devices';
+
+const quick = RESOLUTION_GROUPS.filter((g) =>
+  ['176x208', '208x208', '240x320', '320x240', '352x416', '360x640', '480x640', '800x352'].includes(
+    `${g.width}x${g.height}`
+  )
+);
+---
+
+<Layout title="Crop Image & GIF · Resymbian Studio">
+  <h1>Crop Image &amp; GIF for Nokia S60</h1>
+  <p>
+    Pick your Nokia model (or resolution), load an image or GIF, drag and zoom inside the crop
+    frame, and download the file ready for your phone.
+  </p>
+
+  <div class="cols">
+    <div>
+      <fieldset>
+        <legend>Input Image</legend>
+        <div class="drop-box" id="dropzone">
+          <p><strong>Drop an image or GIF here</strong> (or paste with Ctrl+V)</p>
+          <input type="file" id="file-input" accept="image/*" />
+          <button type="button" id="demo-btn">Load sample</button>
+        </div>
+        <div class="muted" id="file-info">No image loaded. Formats: PNG, JPG, WEBP, GIF, BMP.</div>
+      </fieldset>
+
+      <fieldset id="stage-fieldset">
+        <legend>Crop Frame (<span class="mono" id="canvas-dims">240 × 320</span> px)</legend>
+        <div class="canvas-box">
+          <canvas id="preview-canvas" width="240" height="320"></canvas>
+        </div>
+        <div class="row" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+          <label style="margin:0;">Zoom:</label>
+          <button type="button" id="zoom-out">−</button>
+          <input type="range" id="zoom" min="0.2" max="6" step="0.01" value="1" style="flex:1;min-width:120px;" />
+          <button type="button" id="zoom-in">+</button>
+          <span class="mono" id="zoom-value" style="min-width:48px;text-align:right;">1.00×</span>
+        </div>
+        <div class="row" style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button type="button" id="fit-cover">Fill frame</button>
+          <button type="button" id="fit-contain">Fit whole image</button>
+          <button type="button" id="reset-center">Center</button>
+        </div>
+        <p class="muted" style="margin:0;">
+          Drag on the image to reposition. Use the mouse wheel or slider to zoom.
+        </p>
+      </fieldset>
+    </div>
+
+    <div>
+      <fieldset>
+        <legend>1. Nokia Model / Screen</legend>
+        <div class="row">
+          <label for="device-filter">Filter model:</label><br />
+          <input type="search" id="device-filter" placeholder="e.g. N95, E71, 5800..." style="width:100%;" />
+        </div>
+        <div class="row">
+          <label for="device-select">Model:</label><br />
+          <select id="device-select" style="width:100%;">
+            {GENERATIONS.map((gen) => (
+              <optgroup label={gen}>
+                {DEVICES.filter((d) => d.generation === gen).map((d) => (
+                  <option value={d.model} selected={d.model === 'Nokia N95'}>
+                    {d.model} ({d.width}×{d.height})
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        <div class="row">
+          <span class="muted">Quick resolutions:</span><br />
+          <div id="quick-res" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
+            {quick.map((g) => (
+              <button type="button" data-w={g.width} data-h={g.height} style="padding:2px 6px;font-size:11px;">
+                {g.width}×{g.height}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:0;">
+          Orientation:
+          <label><input type="radio" name="orient" value="portrait" checked /> Portrait</label>
+          <label><input type="radio" name="orient" value="landscape" /> Landscape</label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>2. Dimensions</legend>
+        <table class="data" style="margin-top:0;">
+          <tr>
+            <th>Source</th>
+            <td class="mono" id="source-size">—</td>
+          </tr>
+          <tr>
+            <th>Screen</th>
+            <td class="mono" id="target-size">240 × 320 px</td>
+          </tr>
+          <tr>
+            <th>Type</th>
+            <td id="animation-info">—</td>
+          </tr>
+          <tr>
+            <th>Fill color</th>
+            <td>
+              <select id="bg-color">
+                <option value="#000000">Black</option>
+                <option value="#ffffff">White</option>
+                <option value="transparent">Transparent (PNG/GIF)</option>
+              </select>
+            </td>
+          </tr>
+        </table>
+      </fieldset>
+
+      <fieldset>
+        <legend>3. Export</legend>
+        <div class="row">
+          Format:
+          <label><input type="radio" name="fmt" value="png" checked /> PNG</label>
+          <label><input type="radio" name="fmt" value="jpeg" /> JPG</label>
+          <label><input type="radio" name="fmt" value="gif" id="fmt-gif" /> Animated GIF</label>
+        </div>
+        <div class="row hidden" id="quality-row">
+          <label for="quality">JPG Quality: <span class="mono" id="quality-value">90%</span></label><br />
+          <input type="range" id="quality" min="50" max="100" step="1" value="90" style="width:100%;" />
+        </div>
+        <div class="row">
+          <button type="button" class="primary" id="export-btn" disabled style="width:100%;padding:7px;">
+            Crop &amp; Download
+          </button>
+        </div>
+        <div id="export-status" class="muted" aria-live="polite"></div>
+        <div id="export-result" class="result-box hidden">
+          <div><strong id="result-name"></strong> (<span class="mono" id="result-size"></span>)</div>
+          <div style="margin-top:6px;">
+            <a id="download-link" class="btn-link" download>Download again</a>
+          </div>
+        </div>
+      </fieldset>
+    </div>
+  </div>
+</Layout>
+
+<script>
+  import '../scripts/image-tool';
+</script>

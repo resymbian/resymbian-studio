@@ -1,0 +1,157 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Trim & Compress Audio · Resymbian Studio">
+  <h1>Trim &amp; Compress Audio for Symbian</h1>
+  <p>
+    Load an audio file, trim the clip you want (e.g. for a ringtone), and compress it to AAC or
+    WAV by setting a target file size in KB. Everything runs in your browser.
+  </p>
+
+  <div class="cols">
+    <div>
+      <fieldset>
+        <legend>1. Audio File</legend>
+        <div class="drop-box" id="audio-dropzone">
+          <p><strong>Drop an audio file here</strong></p>
+          <input type="file" id="audio-input" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac" />
+        </div>
+        <div class="muted" id="audio-info">Formats: MP3, WAV, M4A, AAC, OGG, FLAC, OPUS.</div>
+        <div id="audio-player-wrap" class="hidden" style="margin-top:8px;">
+          <audio id="audio-preview" controls style="width:100%;"></audio>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>2. Trim Clip (Ringtone)</legend>
+        <canvas id="waveform" width="600" height="90"></canvas>
+        <p class="muted" style="margin-top:4px;">
+          Drag across the waveform to select start and end, or enter seconds below.
+        </p>
+
+        <div class="row" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+          <label>Start (s): <input type="number" id="trim-start" min="0" step="0.1" value="0" style="width:75px;" disabled /></label>
+          <label>End (s): <input type="number" id="trim-end" min="0" step="0.1" value="0" style="width:75px;" disabled /></label>
+          <span class="mono">Clip: <strong id="trim-duration">0.0 s</strong></span>
+        </div>
+
+        <div class="row" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:0;">
+          <button type="button" id="trim-30s" disabled>First 30 s</button>
+          <button type="button" id="trim-all" disabled>Full audio</button>
+          <button type="button" id="trim-play" disabled>▶ Preview clip</button>
+        </div>
+      </fieldset>
+    </div>
+
+    <div>
+      <fieldset>
+        <legend>3. Target Size</legend>
+        <div class="row" id="target-presets" style="display:flex;flex-wrap:wrap;gap:4px;">
+          <button type="button" data-kb="100">100 KB (short tone)</button>
+          <button type="button" data-kb="250">250 KB (ringtone)</button>
+          <button type="button" data-kb="500">500 KB</button>
+          <button type="button" data-kb="1000">1 MB</button>
+        </div>
+        <div class="row" style="margin-bottom:0;">
+          <label for="custom-kb">Target (KB):</label>
+          <input type="number" id="custom-kb" min="10" max="51200" step="10" value="250" style="width:90px;" />
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>4. Format &amp; Quality</legend>
+        <div class="row">
+          Format:
+          <label><input type="radio" name="afmt" value="aac" checked /> AAC (.aac)</label>
+          <label><input type="radio" name="afmt" value="wav" /> WAV (.wav)</label>
+        </div>
+
+        <div id="aac-settings">
+          <div class="row">
+            <label>Sample rate:
+              <select id="aac-rate">
+                <option value="44100">44,100 Hz</option>
+                <option value="48000">48,000 Hz</option>
+                <option value="32000">32,000 Hz</option>
+                <option value="22050">22,050 Hz</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Channels:
+              <select id="aac-channels">
+                <option value="1">Mono (recommended for ringtones)</option>
+                <option value="2">Stereo</option>
+              </select>
+            </label>
+          </div>
+          <div class="row" style="margin-bottom:0;">
+            Calculated bitrate: <strong class="mono" id="aac-bitrate">— kbps</strong>
+          </div>
+          <p class="muted" id="aac-browser-note" style="margin:6px 0 0 0;"></p>
+        </div>
+
+        <div id="wav-settings" class="hidden">
+          <div class="row">
+            <label>Sample rate:
+              <select id="wav-rate">
+                <option value="44100">44,100 Hz</option>
+                <option value="32000">32,000 Hz</option>
+                <option value="22050">22,050 Hz</option>
+                <option value="16000">16,000 Hz</option>
+                <option value="11025">11,025 Hz</option>
+                <option value="8000">8,000 Hz</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Channels:
+              <select id="wav-channels">
+                <option value="1">Mono</option>
+                <option value="2">Stereo</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Bit depth:
+              <select id="wav-bits">
+                <option value="16">16-bit</option>
+                <option value="8">8-bit</option>
+              </select>
+            </label>
+          </div>
+          <div class="row" style="margin-bottom:0;">
+            <button type="button" id="wav-auto">Auto-fit to target</button>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>5. Export</legend>
+        <div class="row">
+          Estimated size: <strong class="mono" id="estimate-size">—</strong>
+        </div>
+        <div class="row">
+          <button type="button" class="primary" id="audio-export" disabled style="width:100%;padding:7px;">
+            Trim, Compress &amp; Download
+          </button>
+        </div>
+        <div id="audio-status" class="muted" aria-live="polite"></div>
+        <div id="audio-result" class="result-box hidden">
+          <div><strong id="audio-result-name"></strong> (<span class="mono" id="audio-result-size"></span>)</div>
+          <div style="margin-top:6px;">
+            <audio id="audio-result-player" controls style="width:100%;"></audio>
+          </div>
+          <div style="margin-top:6px;">
+            <a id="audio-download" class="btn-link" download>Download again</a>
+          </div>
+        </div>
+      </fieldset>
+    </div>
+  </div>
+</Layout>
+
+<script>
+  import '../scripts/audio-tool';
+</script>

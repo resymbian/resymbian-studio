@@ -1,0 +1,52 @@
+---
+import '../styles/global.css';
+
+const {
+  title = 'Resymbian Studio - Symbian S60 Tools',
+  description = 'Crop images for Nokia Symbian S60 screens and trim/compress audio for ringtones right in your browser.'
+} = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const path = Astro.url.pathname.replace(/\/$/, '') || '/';
+const nav = [
+  { href: `${base}/`, label: 'Home' },
+  { href: `${base}/imagen`, label: 'Crop Image / GIF' },
+  { href: `${base}/audio`, label: 'Audio & Ringtones' }
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
+    <title>{title}</title>
+  </head>
+  <body>
+    <div class="page">
+      <header class="site-header">
+        <a class="site-title" href={`${base}/`}>Resymbian Studio</a>
+        <nav class="site-nav" aria-label="Main navigation">
+          {nav.map((item, i) => (
+            <>
+              {i > 0 && ' | '}
+              <a href={item.href} class:list={[{ active: path === (item.href.replace(/\/$/, '') || '/') }]}>
+                {item.label}
+              </a>
+            </>
+          ))}
+        </nav>
+      </header>
+
+      <main>
+        <slot />
+      </main>
+
+      <footer class="site-footer">
+        Resymbian Studio · Everything runs locally in your browser. Nothing is uploaded.
+      </footer>
+    </div>
+  </body>
+</html>

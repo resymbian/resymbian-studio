@@ -1,0 +1,99 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { DEVICES, RESOLUTION_GROUPS } from '../data/devices';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<Layout>
+  <h1>Tools for Nokia Symbian S60</h1>
+  <p>
+    Simple utilities that run 100% in your browser, with no files uploaded to any server.
+  </p>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:14px 0;">
+    <fieldset style="margin:0;">
+      <legend>1. Crop Image / GIF</legend>
+      <p>
+        Fit photos or animated GIFs to the exact screen size of your Nokia S60. Drag and zoom
+        manually inside the crop frame and download as PNG, JPG, or GIF.
+      </p>
+      <a class="btn-link" href={`${base}/imagen`}><strong>Open image cropper →</strong></a>
+    </fieldset>
+
+    <fieldset style="margin:0;">
+      <legend>2. Audio & Ringtones</legend>
+      <p>
+        Trim a clip (start and end) and compress it to AAC or WAV by setting a target file size in
+        KB for ringtones or music.
+      </p>
+      <a class="btn-link" href={`${base}/audio`}><strong>Open audio editor →</strong></a>
+    </fieldset>
+  </div>
+
+  <hr />
+
+  <h2>Quick Resolutions</h2>
+  <p>
+    {RESOLUTION_GROUPS.map((g, i) => (
+      <>
+        {i > 0 && ' · '}
+        <a href={`${base}/imagen?res=${g.width}x${g.height}`}>{g.width}×{g.height}</a>
+        <span class="muted">({g.count})</span>
+      </>
+    ))}
+  </p>
+
+  <h2>Nokia Symbian Models ({DEVICES.length})</h2>
+  <div class="row">
+    <label for="home-search">Search model or resolution:</label>
+    <input id="home-search" type="search" placeholder="e.g. N95, E71, 240x320..." style="width:240px;" />
+    <span class="muted" id="home-count">{DEVICES.length} models</span>
+  </div>
+
+  <div style="max-height:360px;overflow:auto;border:1px solid #cccccc;">
+    <table class="data" style="margin-top:0;">
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th>Resolution</th>
+          <th>Year</th>
+          <th>Platform</th>
+        </tr>
+      </thead>
+      <tbody id="home-devices">
+        {DEVICES.map((device) => (
+          <tr data-search={`${device.model} ${device.width}x${device.height} ${device.generation} ${device.year}`.toLowerCase()}>
+            <td>
+              <a href={`${base}/imagen?modelo=${encodeURIComponent(device.model)}`}>{device.model}</a>
+              {device.note && <span class="muted"> ({device.note})</span>}
+            </td>
+            <td class="mono">{device.width} × {device.height}</td>
+            <td>{device.year}</td>
+            <td>{device.generation}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p id="home-empty" class="muted hidden" style="margin-top:6px;">No matching models found.</p>
+</Layout>
+
+<script>
+  const input = document.getElementById('home-search') as HTMLInputElement | null;
+  const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('#home-devices tr'));
+  const count = document.getElementById('home-count');
+  const empty = document.getElementById('home-empty');
+
+  input?.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    let visible = 0;
+    for (const row of rows) {
+      const match = !q || (row.dataset.search ?? '').includes(q);
+      row.hidden = !match;
+      if (match) visible += 1;
+    }
+    if (count) count.textContent = `${visible} model${visible === 1 ? '' : 's'}`;
+    empty?.classList.toggle('hidden', visible !== 0);
+  });
+</script>
