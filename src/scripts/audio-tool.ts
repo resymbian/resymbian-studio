@@ -95,12 +95,12 @@ function trimDur() {
   return Math.max(0.1, trimEnd - trimStart);
 }
 
-function calcAacBitrate() {
+function calcAacBitrate(strict = sizeMode === 'strict') {
   if (!sourceBuffer) return 64;
   const dur = trimDur();
-  const targetBits = targetKB * 1024 * 8 * 0.94;
+  const targetBits = targetKB * 1024 * 8 * 0.92;
   const rawKbps = Math.floor(targetBits / dur / 1000);
-  return clamp(rawKbps, 16, 192);
+  return clamp(rawKbps, strict ? 4 : 16, 192);
 }
 
 function autoPickWav() {
@@ -136,7 +136,7 @@ function updateEstimates() {
     const estBytes = (kbps * 1000 * dur) / 8;
     const maxBytes = targetKB * 1024;
     if (sizeMode === 'strict' && estBytes > maxBytes) {
-      estimateSize.textContent = `≤ ${bytesFmt(maxBytes)} (auto-trimmed)`;
+      estimateSize.textContent = `≤ ${bytesFmt(maxBytes)} (max compression)`;
     } else {
       estimateSize.textContent = `~${bytesFmt(estBytes)}`;
     }
@@ -147,7 +147,7 @@ function updateEstimates() {
     const estBytes = 44 + dur * rate * ch * (bits / 8);
     const maxBytes = targetKB * 1024;
     if (sizeMode === 'strict' && estBytes > maxBytes) {
-      estimateSize.textContent = `≤ ${bytesFmt(maxBytes)} (auto-trimmed)`;
+      estimateSize.textContent = `≤ ${bytesFmt(maxBytes)} (lower sample rate)`;
     } else {
       estimateSize.textContent = `~${bytesFmt(estBytes)}`;
     }
@@ -274,34 +274,8 @@ async function loadAudio(file: File) {
   }
 }
 
-function trimAdtsToLimit(data: Uint8Array, maxBytes: number): Uint8Array | null {
-  if (data.length <= maxBytes) return data;
-  let off = 0;
-  let lastValidEnd = 0;
-  while (off + 7 <= data.length) {
-    // ADTS syncword 0xFFF
-    if (data[off] !== 0xff || (data[off + 1] & 0xf0) !== 0xf0) {
-      return lastValidEnd > 0 ? data.subarray(0, lastValidEnd) : null;
-    }
-    const frameLen =
-      ((data[off + 3] & 0x03) << 11) |
-      (data[off + 4] << 3) |
-      ((data[off + 5] & 0xe0) >> 5);
-    if (frameLen < 7 || off + frameLen > data.length) break;
-    if (off + frameLen > maxBytes) break;
-    off += frameLen;
-    lastValidEnd = off;
-  }
-  return lastValidEnd > 0 ? data.subarray(0, lastValidEnd) : null;
-}
-
-async function renderTrimmed(
-  buffer: AudioBuffer,
-  rate: number,
-  channels: 1 | 2,
-  maxDur?: number
-): Promise<AudioBuffer> {
-  const dur = maxDur !== undefined ? Math.max(0.1, Math.min(trimDur(), maxDur)) : trimDur();
+async function renderTrimmed(buffer: AudioBuffer, rate: number, channels: 1 | 2): Promise<AudioBuffer> {
+  const dur = trimDur();
   const length = Math.max(1, Math.round(dur * rate));
   const offline = new OfflineAudioContext(channels, length, rate);
   const src = offline.createBufferSource();
@@ -362,14 +336,18 @@ function encodeWav(buffer: AudioBuffer, bits: 8 | 16): Blob {
   return new Blob([ab], { type: 'audio/wav' });
 }
 
-async function encodeAac(buffer: AudioBuffer, kbps: number): Promise<Uint8Array> {
+async function encodeAac(
+  buffer: AudioBuffer,
+  kbps: number,
+  profile: 'lc' | 'he' = 'lc'
+): Promise<Uint8Array> {
   const channels = buffer.numberOfChannels;
   const { default: aac } = await import('@audio/encode-aac');
   const encoder = await aac({
     sampleRate: buffer.sampleRate,
     channels,
     bitrate: kbps,
-    profile: 'lc'
+    profile
   });
 
   const left = buffer.getChannelData(0);
@@ -544,36 +522,52 @@ exportBtn.addEventListener('click', async () => {
     let filename: string;
 
     const maxBytes = targetKB * 1024;
-    let trimmedToFit = false;
+    let compressedToFit = false;
 
     if (format === 'wav') {
-      const rate = Number(wavRate.value);
-      const ch = Number(wavChannels.value) as 1 | 2;
-      const bits = Number(wavBits.value) as 8 | 16;
-      const bytesPerSec = rate * ch * (bits / 8);
-      const maxDur = sizeMode === 'strict' ? Math.max(0.1, (maxBytes - 44) / bytesPerSec) : undefined;
-      if (maxDur !== undefined && maxDur < trimDur()) trimmedToFit = true;
+      let rate = Number(wavRate.value);
+      let ch = Number(wavChannels.value) as 1 | 2;
+      let bits = Number(wavBits.value) as 8 | 16;
+      if (sizeMode === 'strict') {
+        const dur = trimDur();
+        const est = 44 + dur * rate * ch * (bits / 8);
+        if (est > maxBytes) {
+          ch = 1;
+          bits = 8;
+          const maxRate = Math.floor((maxBytes - 44) / dur);
+          rate = clamp(maxRate, 3000, rate);
+          compressedToFit = true;
+        }
+      }
       statusEl.textContent = 'Trimming & resampling WAV...';
-      const rendered = await renderTrimmed(sourceBuffer, rate, ch, maxDur);
+      const rendered = await renderTrimmed(sourceBuffer, rate, ch);
       blob = encodeWav(rendered, bits);
       filename = `${base}-${rate}hz-${bits}bit.wav`;
     } else {
-      const rate = Number(aacRate.value);
-      const ch = Number(aacChannels.value) as 1 | 2;
-      const kbps = calcAacBitrate();
+      let rate = Number(aacRate.value);
+      let ch = Number(aacChannels.value) as 1 | 2;
+      let kbps = calcAacBitrate();
       statusEl.textContent = 'Preparing AAC encoder...';
-      const rendered = await renderTrimmed(sourceBuffer, rate, ch);
+      let rendered = await renderTrimmed(sourceBuffer, rate, ch);
       let bytes = await encodeAac(rendered, kbps);
+
       if (sizeMode === 'strict' && bytes.length > maxBytes) {
-        const adtsTrimmed = trimAdtsToLimit(bytes, maxBytes);
-        if (adtsTrimmed) {
-          bytes = adtsTrimmed;
-          trimmedToFit = true;
-        } else {
-          const ratio = (maxBytes * 0.95) / bytes.length;
-          const shorter = await renderTrimmed(sourceBuffer, rate, ch, trimDur() * ratio);
-          bytes = await encodeAac(shorter, kbps);
-          trimmedToFit = true;
+        // Keep the full clip duration: step down channels, sample rate, and bitrate
+        const fallbackRates = [22050, 16000, 11025, 8000];
+        for (let attempt = 0; attempt < 4 && bytes.length > maxBytes; attempt++) {
+          const ratio = (maxBytes * 0.92) / bytes.length;
+          kbps = clamp(Math.floor(kbps * ratio), 4, 192);
+          ch = 1;
+          const nextRate = fallbackRates[Math.min(attempt, fallbackRates.length - 1)];
+          if (nextRate < rate) rate = nextRate;
+          statusEl.textContent = `Re-encoding at ${kbps} kbps (${rate} Hz mono) to fit ${targetKB} KB...`;
+          rendered = await renderTrimmed(sourceBuffer, rate, ch);
+          try {
+            bytes = await encodeAac(rendered, kbps, kbps <= 24 ? 'he' : 'lc');
+          } catch {
+            bytes = await encodeAac(rendered, Math.max(8, kbps), 'lc');
+          }
+          compressedToFit = true;
         }
       }
       blob = new Blob([bytes as unknown as BlobPart], { type: 'audio/aac' });
@@ -592,9 +586,9 @@ exportBtn.addEventListener('click', async () => {
 
     const over = blob.size > maxBytes;
     statusEl.textContent = over
-      ? `Done (${bytesFmt(blob.size)}), exceeds ${targetKB} KB. Switch to "Strict limit" or use a shorter clip.`
-      : trimmedToFit
-        ? `Done: ${filename} (${bytesFmt(blob.size)}, auto-trimmed to fit ${targetKB} KB).`
+      ? `Done (${bytesFmt(blob.size)}), still exceeds ${targetKB} KB (encoder minimum reached for this length).`
+      : compressedToFit
+        ? `Done: ${filename} (${bytesFmt(blob.size)}, compressed to fit ${targetKB} KB).`
         : `Done: ${filename} (${bytesFmt(blob.size)}).`;
     statusEl.className = over ? 'muted' : 'ok';
   } catch (err) {
