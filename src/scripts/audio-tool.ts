@@ -1,4 +1,5 @@
 type AudioFormat = 'aac' | 'wav';
+type SizeMode = 'approx' | 'strict';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -24,6 +25,7 @@ const trimPlayBtn = $<HTMLButtonElement>('trim-play');
 const targetPresets = $<HTMLDivElement>('target-presets');
 const customKB = $<HTMLInputElement>('custom-kb');
 const fmtRadios = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="afmt"]'));
+const sizeModeRadios = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="size-mode"]'));
 
 const aacSettings = $<HTMLDivElement>('aac-settings');
 const wavSettings = $<HTMLDivElement>('wav-settings');
@@ -71,6 +73,7 @@ let trimStart = 0;
 let trimEnd = 0;
 let targetKB = 250;
 let format: AudioFormat = 'aac';
+let sizeMode: SizeMode = 'approx';
 let processing = false;
 
 let playCtx: AudioContext | null = null;
@@ -131,13 +134,23 @@ function updateEstimates() {
     const kbps = calcAacBitrate();
     aacBitrateLabel.textContent = `${kbps} kbps`;
     const estBytes = (kbps * 1000 * dur) / 8;
-    estimateSize.textContent = `~${bytesFmt(estBytes)}`;
+    const maxBytes = targetKB * 1024;
+    if (sizeMode === 'strict' && estBytes > maxBytes) {
+      estimateSize.textContent = `≤ ${bytesFmt(maxBytes)} (auto-trimmed)`;
+    } else {
+      estimateSize.textContent = `~${bytesFmt(estBytes)}`;
+    }
   } else {
     const rate = Number(wavRate.value);
     const ch = Number(wavChannels.value);
     const bits = Number(wavBits.value);
     const estBytes = 44 + dur * rate * ch * (bits / 8);
-    estimateSize.textContent = `~${bytesFmt(estBytes)}`;
+    const maxBytes = targetKB * 1024;
+    if (sizeMode === 'strict' && estBytes > maxBytes) {
+      estimateSize.textContent = `≤ ${bytesFmt(maxBytes)} (auto-trimmed)`;
+    } else {
+      estimateSize.textContent = `~${bytesFmt(estBytes)}`;
+    }
   }
 }
 
@@ -261,8 +274,34 @@ async function loadAudio(file: File) {
   }
 }
 
-async function renderTrimmed(buffer: AudioBuffer, rate: number, channels: 1 | 2): Promise<AudioBuffer> {
-  const dur = trimDur();
+function trimAdtsToLimit(data: Uint8Array, maxBytes: number): Uint8Array | null {
+  if (data.length <= maxBytes) return data;
+  let off = 0;
+  let lastValidEnd = 0;
+  while (off + 7 <= data.length) {
+    // ADTS syncword 0xFFF
+    if (data[off] !== 0xff || (data[off + 1] & 0xf0) !== 0xf0) {
+      return lastValidEnd > 0 ? data.subarray(0, lastValidEnd) : null;
+    }
+    const frameLen =
+      ((data[off + 3] & 0x03) << 11) |
+      (data[off + 4] << 3) |
+      ((data[off + 5] & 0xe0) >> 5);
+    if (frameLen < 7 || off + frameLen > data.length) break;
+    if (off + frameLen > maxBytes) break;
+    off += frameLen;
+    lastValidEnd = off;
+  }
+  return lastValidEnd > 0 ? data.subarray(0, lastValidEnd) : null;
+}
+
+async function renderTrimmed(
+  buffer: AudioBuffer,
+  rate: number,
+  channels: 1 | 2,
+  maxDur?: number
+): Promise<AudioBuffer> {
+  const dur = maxDur !== undefined ? Math.max(0.1, Math.min(trimDur(), maxDur)) : trimDur();
   const length = Math.max(1, Math.round(dur * rate));
   const offline = new OfflineAudioContext(channels, length, rate);
   const src = offline.createBufferSource();
@@ -477,6 +516,14 @@ for (const r of fmtRadios) {
   });
 }
 
+for (const r of sizeModeRadios) {
+  r.addEventListener('change', () => {
+    if (!r.checked) return;
+    sizeMode = r.value as SizeMode;
+    updateEstimates();
+  });
+}
+
 aacRate.addEventListener('change', updateEstimates);
 aacChannels.addEventListener('change', updateEstimates);
 wavRate.addEventListener('change', updateEstimates);
@@ -496,12 +543,18 @@ exportBtn.addEventListener('click', async () => {
     let blob: Blob;
     let filename: string;
 
+    const maxBytes = targetKB * 1024;
+    let trimmedToFit = false;
+
     if (format === 'wav') {
       const rate = Number(wavRate.value);
       const ch = Number(wavChannels.value) as 1 | 2;
       const bits = Number(wavBits.value) as 8 | 16;
+      const bytesPerSec = rate * ch * (bits / 8);
+      const maxDur = sizeMode === 'strict' ? Math.max(0.1, (maxBytes - 44) / bytesPerSec) : undefined;
+      if (maxDur !== undefined && maxDur < trimDur()) trimmedToFit = true;
       statusEl.textContent = 'Trimming & resampling WAV...';
-      const rendered = await renderTrimmed(sourceBuffer, rate, ch);
+      const rendered = await renderTrimmed(sourceBuffer, rate, ch, maxDur);
       blob = encodeWav(rendered, bits);
       filename = `${base}-${rate}hz-${bits}bit.wav`;
     } else {
@@ -510,7 +563,19 @@ exportBtn.addEventListener('click', async () => {
       const kbps = calcAacBitrate();
       statusEl.textContent = 'Preparing AAC encoder...';
       const rendered = await renderTrimmed(sourceBuffer, rate, ch);
-      const bytes = await encodeAac(rendered, kbps);
+      let bytes = await encodeAac(rendered, kbps);
+      if (sizeMode === 'strict' && bytes.length > maxBytes) {
+        const adtsTrimmed = trimAdtsToLimit(bytes, maxBytes);
+        if (adtsTrimmed) {
+          bytes = adtsTrimmed;
+          trimmedToFit = true;
+        } else {
+          const ratio = (maxBytes * 0.95) / bytes.length;
+          const shorter = await renderTrimmed(sourceBuffer, rate, ch, trimDur() * ratio);
+          bytes = await encodeAac(shorter, kbps);
+          trimmedToFit = true;
+        }
+      }
       blob = new Blob([bytes as unknown as BlobPart], { type: 'audio/aac' });
       filename = `${base}-${kbps}kbps.aac`;
     }
@@ -525,10 +590,12 @@ exportBtn.addEventListener('click', async () => {
     resultBox.classList.remove('hidden');
     downloadLink.click();
 
-    const over = blob.size > targetKB * 1024;
+    const over = blob.size > maxBytes;
     statusEl.textContent = over
-      ? `Done (${bytesFmt(blob.size)}), but it exceeds ${targetKB} KB. Try a shorter clip.`
-      : `Done: ${filename} (${bytesFmt(blob.size)}).`;
+      ? `Done (${bytesFmt(blob.size)}), exceeds ${targetKB} KB. Switch to "Strict limit" or use a shorter clip.`
+      : trimmedToFit
+        ? `Done: ${filename} (${bytesFmt(blob.size)}, auto-trimmed to fit ${targetKB} KB).`
+        : `Done: ${filename} (${bytesFmt(blob.size)}).`;
     statusEl.className = over ? 'muted' : 'ok';
   } catch (err) {
     console.error(err);

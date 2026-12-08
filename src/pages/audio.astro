@@ -53,9 +53,14 @@ import Layout from '../layouts/Layout.astro';
           <button type="button" data-kb="500">500 KB</button>
           <button type="button" data-kb="1000">1 MB</button>
         </div>
-        <div class="row" style="margin-bottom:0;">
+        <div class="row">
           <label for="custom-kb">Target (KB):</label>
           <input type="number" id="custom-kb" min="10" max="51200" step="10" value="250" style="width:90px;" />
+        </div>
+        <div class="row" style="margin-bottom:0;">
+          Size mode:
+          <label><input type="radio" name="size-mode" value="approx" checked /> Approximate (keep full clip)</label>
+          <label><input type="radio" name="size-mode" value="strict" /> Strict limit (auto-trim to fit)</label>
         </div>
       </fieldset>
 
